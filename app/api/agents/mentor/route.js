@@ -2,6 +2,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextRequest, NextResponse } from 'next/server'
 import { runAgent } from '@/lib/agent-core/runAgent'
+import { requirePro } from '@/lib/billing/requirePro'
 import { isAgentApiEnabled } from '@/lib/config/featureFlags'
 
 export async function POST(request) {
@@ -13,6 +14,9 @@ export async function POST(request) {
   }
 
   try {
+    const deny = await requirePro(request, { source: 'agent-mentor' })
+    if (deny) return deny
+
     const supabase = createServerClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL,
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
