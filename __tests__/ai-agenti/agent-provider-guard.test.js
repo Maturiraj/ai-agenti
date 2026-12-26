@@ -7,12 +7,14 @@ const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
   anthropicConstructor: vi.fn(),
   providerCreate: vi.fn(),
+  requirePro: vi.fn(),
 }))
 
 vi.mock('@/lib/agent-core/runAgent', () => ({ runAgent: mocks.runAgent }))
 vi.mock('@/lib/agent-core/agentLogger', () => ({
   agentLogger: { log: vi.fn(), error: vi.fn() },
 }))
+vi.mock('@/lib/billing/requirePro', () => ({ requirePro: mocks.requirePro }))
 vi.mock('@supabase/ssr', () => ({ createServerClient: mocks.createServerClient }))
 vi.mock('@anthropic-ai/sdk', () => ({
   default: class AnthropicMock {
@@ -26,6 +28,7 @@ vi.mock('@anthropic-ai/sdk', () => ({
 beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
+  mocks.requirePro.mockResolvedValue(null)
   vi.stubEnv('AI_ENDPOINTS_ENABLED', 'true')
   vi.stubEnv('AGENT_API_ENABLED', 'true')
   vi.stubEnv('ANTHROPIC_API_KEY', 'synthetic-test-key')
@@ -70,6 +73,26 @@ describe('orchestrator identity boundary', () => {
     expect(mocks.anthropicConstructor).not.toHaveBeenCalled()
     expect(mocks.providerCreate).not.toHaveBeenCalled()
     expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('agenti su dio samo Pro plana', () => {
+  it.each(['diagnostic', 'essay', 'mentor', 'orchestrator', 'planner', 'support', 'tutor'])(
+    'ruta %s odbija korisnika bez Pro plana prije pokretanja agenta', async (agent) => {
+      mocks.requirePro.mockResolvedValue(Response.json({ code: 'ENTITLEMENT_DENIED' }, { status: 403 }))
+      const { POST } = await import(`@/app/api/agents/${agent}/route.js`)
+      const response = await POST(new NextRequest(`http://localhost/api/agents/${agent}`, { method: 'POST', body: '{}' }))
+      expect(response.status).toBe(403)
+      expect(mocks.requirePro).toHaveBeenCalledWith(expect.anything(), { source: `agent-${agent}` })
+      expect(mocks.runAgent).not.toHaveBeenCalled()
+    })
+
+  it.each([['free', false], ['starter', false], ['pro', true]])('capability gate za plan %s: %s', async (plan_type, allowed) => {
+    const query = { select: () => query, eq: () => query, single: async () => ({ data: { plan_type } }) }
+    const { capabilityGate } = await import('@/lib/agent-core/capabilityGate')
+    for (const type of ['educational', 'motivational', 'planning']) {
+      expect(await capabilityGate.checkCapability('u', type, { from: () => query })).toBe(allowed)
+    }
   })
 })
 
